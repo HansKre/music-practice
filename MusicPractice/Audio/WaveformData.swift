@@ -13,7 +13,7 @@ final class WaveformData: ObservableObject {
     private(set) var sampleRate: Double = 44100
     private(set) var totalFrames: Int64 = 0
 
-    private static let pyramidLevels = [2000, 4000, 8000, 16000, 32000]
+    private static let pyramidLevels = [2000, 4000, 8000, 16000, 32000, 64000]
     private var pyramid: [Int: [WaveformBin]] = [:]
     private var storedBuffer: AVAudioPCMBuffer?
 

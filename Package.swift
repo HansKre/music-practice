@@ -8,7 +8,8 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "MusicPractice",
-            path: "MusicPractice"
+            path: "MusicPractice",
+            exclude: ["Resources"]
         ),
     ]
 )

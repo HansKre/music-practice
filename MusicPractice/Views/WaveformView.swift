@@ -1,5 +1,8 @@
 import SwiftUI
 
+private let minZoomLevel: CGFloat = 1.0
+private let maxZoomLevel: CGFloat = 50.0
+
 struct WaveformView: View {
     @ObservedObject var waveformData: WaveformData
     let totalFrames: Int64
@@ -75,7 +78,7 @@ struct WaveformView: View {
                 }
                 .overlay(
                     ScrollZoomView(onZoom: { delta in
-                        zoomLevel = min(20.0, max(1.0, zoomLevel * (1.0 + delta)))
+                        zoomLevel = min(maxZoomLevel, max(minZoomLevel, zoomLevel * (1.0 + delta)))
                     })
                 )
             }
@@ -500,11 +503,11 @@ struct ZoomControls: View {
         HStack {
             Spacer()
             Button {
-                zoomLevel = max(1.0, zoomLevel / 1.5)
+                zoomLevel = max(minZoomLevel, zoomLevel / 1.5)
             } label: {
                 Image(systemName: "minus.magnifyingglass")
             }
-            .disabled(zoomLevel <= 1.0)
+            .disabled(zoomLevel <= minZoomLevel)
 
             Text("\(Int(zoomLevel * 100))%")
                 .font(.caption)
@@ -512,11 +515,11 @@ struct ZoomControls: View {
                 .frame(width: 48)
 
             Button {
-                zoomLevel = min(20.0, zoomLevel * 1.5)
+                zoomLevel = min(maxZoomLevel, zoomLevel * 1.5)
             } label: {
                 Image(systemName: "plus.magnifyingglass")
             }
-            .disabled(zoomLevel >= 20.0)
+            .disabled(zoomLevel >= maxZoomLevel)
         }
     }
 }

@@ -9,6 +9,9 @@ DerivedData/
 # macOS
 .DS_Store
 
+# Built app bundle
+*.app
+
 # Editors
 *.swp
 *~
