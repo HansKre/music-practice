@@ -15,27 +15,12 @@ final class WaveformData: ObservableObject {
 
     private static let pyramidLevels = [2000, 4000, 8000, 16000, 32000, 64000]
     private var pyramid: [Int: [WaveformBin]] = [:]
-    private var storedBuffer: AVAudioPCMBuffer?
 
-    func load(from url: URL, binsCount: Int = 2000) {
-        isLoading = true
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Self.extractBins(from: url, count: binsCount)
-            DispatchQueue.main.async {
-                self?.bins = result.bins
-                self?.sampleRate = result.sampleRate
-                self?.totalFrames = result.totalFrames
-                self?.isLoading = false
-            }
-        }
-    }
-
-    func load(from buffer: AVAudioPCMBuffer, sampleRate: Double, binsCount: Int = 2000) {
+    func load(from buffer: AVAudioPCMBuffer, binsCount: Int = 2000) {
         isLoading = true
         let totalFrames = Int64(buffer.frameLength)
-        self.sampleRate = sampleRate
+        self.sampleRate = buffer.format.sampleRate
         self.totalFrames = totalFrames
-        self.storedBuffer = buffer
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var pyramidResult: [Int: [WaveformBin]] = [:]
@@ -59,38 +44,6 @@ final class WaveformData: ObservableObject {
     }
 
     // MARK: - Extraction
-
-    private struct ExtractionResult {
-        let bins: [WaveformBin]
-        let sampleRate: Double
-        let totalFrames: Int64
-    }
-
-    private static func extractBins(from url: URL, count: Int) -> ExtractionResult {
-        guard let audioFile = try? AVAudioFile(forReading: url) else {
-            return ExtractionResult(bins: [], sampleRate: 44100, totalFrames: 0)
-        }
-
-        let sampleRate = audioFile.processingFormat.sampleRate
-        let totalFrames = Int64(audioFile.length)
-        let format = audioFile.processingFormat
-
-        guard let buffer = AVAudioPCMBuffer(
-            pcmFormat: format,
-            frameCapacity: AVAudioFrameCount(audioFile.length)
-        ) else {
-            return ExtractionResult(bins: [], sampleRate: sampleRate, totalFrames: totalFrames)
-        }
-
-        do {
-            try audioFile.read(into: buffer)
-        } catch {
-            return ExtractionResult(bins: [], sampleRate: sampleRate, totalFrames: totalFrames)
-        }
-
-        let bins = extractBinsFromBuffer(buffer, count: count)
-        return ExtractionResult(bins: bins, sampleRate: sampleRate, totalFrames: totalFrames)
-    }
 
     private static func extractBinsFromBuffer(_ buffer: AVAudioPCMBuffer, count: Int) -> [WaveformBin] {
         let frameCount = Int(buffer.frameLength)
@@ -129,18 +82,5 @@ final class WaveformData: ObservableObject {
         }
 
         return bins
-    }
-
-    // MARK: - Helpers
-
-    func frameForBinIndex(_ index: Int) -> Int64 {
-        guard !bins.isEmpty else { return 0 }
-        let framesPerBin = Double(totalFrames) / Double(bins.count)
-        return Int64(Double(index) * framesPerBin)
-    }
-
-    func binIndexForFrame(_ frame: Int64) -> Int {
-        guard totalFrames > 0, !bins.isEmpty else { return 0 }
-        return Int(Double(frame) / Double(totalFrames) * Double(bins.count))
     }
 }

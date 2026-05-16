@@ -17,8 +17,7 @@ struct WaveformView: View {
     @State private var dragStart: CGFloat?
     @State private var dragEnd: CGFloat?
     @State private var zoomLevel: CGFloat = 1.0
-    @State private var scrollOffset: CGFloat = 0
-    @State private var draggingHandle: HandleDragInfo?
+    @State private var suppressingDrag: Bool = false
 
     private let waveformHeight: CGFloat = 200
     private let handleHeight: CGFloat = 24
@@ -94,25 +93,22 @@ struct WaveformView: View {
     private func createSelectionGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
-                if dragStart == nil && draggingHandle == nil {
+                if dragStart == nil && !suppressingDrag {
                     let startFrame = frameForX(value.startLocation.x, width: width)
-                    if let edgeInfo = nearestSelectionEdge(frame: startFrame, width: width) {
-                        draggingHandle = edgeInfo
+                    if isNearSelectionEdge(frame: startFrame, width: width) {
+                        suppressingDrag = true
                         return
                     }
                     dragStart = value.startLocation.x
                 }
 
-                if draggingHandle != nil {
-                    let currentFrame = frameForX(value.location.x, width: width)
-                    moveSelectionEdge(handle: draggingHandle!, toFrame: currentFrame)
-                } else {
+                if !suppressingDrag {
                     dragEnd = value.location.x
                 }
             }
             .onEnded { _ in
-                if draggingHandle != nil {
-                    draggingHandle = nil
+                if suppressingDrag {
+                    suppressingDrag = false
                     return
                 }
                 guard let start = dragStart, let end = dragEnd else {
@@ -130,31 +126,10 @@ struct WaveformView: View {
             }
     }
 
-    private func nearestSelectionEdge(frame: Int64, width: CGFloat) -> HandleDragInfo? {
+    private func isNearSelectionEdge(frame: Int64, width: CGFloat) -> Bool {
         let threshold = frameForX(handleHitWidth, width: width)
-        for sel in selections {
-            if abs(frame - sel.startFrame) < threshold {
-                return HandleDragInfo(selectionId: sel.id, edge: .start)
-            }
-            if abs(frame - sel.endFrame) < threshold {
-                return HandleDragInfo(selectionId: sel.id, edge: .end)
-            }
-        }
-        return nil
-    }
-
-    private func moveSelectionEdge(handle: HandleDragInfo, toFrame frame: Int64) {
-        guard let index = selections.firstIndex(where: { $0.id == handle.selectionId }) else { return }
-        let clamped = max(0, min(frame, Int64(totalFrames)))
-        switch handle.edge {
-        case .start:
-            if clamped < selections[index].endFrame - 100 {
-                selections[index].startFrame = clamped
-            }
-        case .end:
-            if clamped > selections[index].startFrame + 100 {
-                selections[index].endFrame = clamped
-            }
+        return selections.contains { sel in
+            abs(frame - sel.startFrame) < threshold || abs(frame - sel.endFrame) < threshold
         }
     }
 
@@ -213,15 +188,6 @@ struct WaveformCanvas: View {
     }
 }
 
-struct HandleDragInfo {
-    let selectionId: UUID
-    let edge: SelectionEdge
-}
-
-enum SelectionEdge {
-    case start, end
-}
-
 struct SelectionRegionsWithHandles: View {
     @Binding var selections: [Selection]
     let activeSelectionId: UUID?
@@ -256,8 +222,9 @@ struct SelectionRegionsWithHandles: View {
             EdgeHandle(
                 isActive: isActive,
                 height: height,
-                onDrag: { delta in
-                    let newFrame = clampFrame(selection.startFrame + framesDelta(delta))
+                currentFrame: selection.startFrame,
+                onDrag: { baseFrame, delta in
+                    let newFrame = clampFrame(baseFrame + framesDelta(delta))
                     if newFrame < selection.endFrame - 100 {
                         selection.startFrame = newFrame
                     }
@@ -269,8 +236,9 @@ struct SelectionRegionsWithHandles: View {
             EdgeHandle(
                 isActive: isActive,
                 height: height,
-                onDrag: { delta in
-                    let newFrame = clampFrame(selection.endFrame + framesDelta(delta))
+                currentFrame: selection.endFrame,
+                onDrag: { baseFrame, delta in
+                    let newFrame = clampFrame(baseFrame + framesDelta(delta))
                     if newFrame > selection.startFrame + 100 {
                         selection.endFrame = newFrame
                     }
@@ -298,8 +266,10 @@ struct SelectionRegionsWithHandles: View {
 struct EdgeHandle: View {
     let isActive: Bool
     let height: CGFloat
-    let onDrag: (_ pixelDelta: CGFloat) -> Void
+    let currentFrame: Int64
+    let onDrag: (_ baseFrame: Int64, _ pixelDelta: CGFloat) -> Void
 
+    @GestureState private var dragBaseFrame: Int64?
     private let hitWidth: CGFloat = 10
 
     var body: some View {
@@ -310,8 +280,11 @@ struct EdgeHandle: View {
             .cursor(.resizeLeftRight)
             .gesture(
                 DragGesture()
+                    .updating($dragBaseFrame) { _, state, _ in
+                        if state == nil { state = currentFrame }
+                    }
                     .onChanged { value in
-                        onDrag(value.translation.width)
+                        onDrag(dragBaseFrame ?? currentFrame, value.translation.width)
                     }
             )
             .overlay(
@@ -410,28 +383,30 @@ struct SelectionHandlesBar: View {
                         }
 
                     // Start handle (draggable triangle)
-                    DraggableHandle(color: isActive ? .blue : .orange)
-                        .position(x: startX, y: 10)
-                        .gesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    let newFrame = frameForX(startX + value.translation.width)
-                                    let clamped = max(0, min(newFrame, selection.endFrame - 100))
-                                    selection.startFrame = clamped
-                                }
-                        )
+                    DraggableHandle(
+                        color: isActive ? .blue : .orange,
+                        currentFrame: selection.startFrame,
+                        onDrag: { baseFrame, delta in
+                            let baseX = xForFrame(baseFrame)
+                            let newFrame = frameForX(baseX + delta)
+                            let clamped = max(0, min(newFrame, selection.endFrame - 100))
+                            selection.startFrame = clamped
+                        }
+                    )
+                    .position(x: startX, y: 10)
 
                     // End handle (draggable triangle)
-                    DraggableHandle(color: isActive ? .blue : .orange)
-                        .position(x: endX, y: 10)
-                        .gesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    let newFrame = frameForX(endX + value.translation.width)
-                                    let clamped = min(totalFrames, max(newFrame, selection.startFrame + 100))
-                                    selection.endFrame = clamped
-                                }
-                        )
+                    DraggableHandle(
+                        color: isActive ? .blue : .orange,
+                        currentFrame: selection.endFrame,
+                        onDrag: { baseFrame, delta in
+                            let baseX = xForFrame(baseFrame)
+                            let newFrame = frameForX(baseX + delta)
+                            let clamped = min(totalFrames, max(newFrame, selection.startFrame + 100))
+                            selection.endFrame = clamped
+                        }
+                    )
+                    .position(x: endX, y: 10)
 
                     // Trash icon on hover
                     if isHovered {
@@ -466,12 +441,25 @@ struct SelectionHandlesBar: View {
 
 struct DraggableHandle: View {
     let color: Color
+    let currentFrame: Int64
+    let onDrag: (_ baseFrame: Int64, _ pixelDelta: CGFloat) -> Void
+
+    @GestureState private var dragBaseFrame: Int64?
 
     var body: some View {
         TriangleDown()
             .fill(color)
             .frame(width: 14, height: 14)
             .cursor(.resizeLeftRight)
+            .gesture(
+                DragGesture()
+                    .updating($dragBaseFrame) { _, state, _ in
+                        if state == nil { state = currentFrame }
+                    }
+                    .onChanged { value in
+                        onDrag(dragBaseFrame ?? currentFrame, value.translation.width)
+                    }
+            )
     }
 }
 
@@ -483,16 +471,6 @@ struct TriangleDown: Shape {
             path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
             path.closeSubpath()
         }
-    }
-}
-
-struct SelectionHandle: View {
-    let color: Color
-
-    var body: some View {
-        Rectangle()
-            .fill(color)
-            .frame(width: 8, height: 20)
     }
 }
 

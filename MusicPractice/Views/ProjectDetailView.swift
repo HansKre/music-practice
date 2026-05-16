@@ -61,7 +61,7 @@ struct ProjectDetailView: View {
         do {
             try engine.loadFile(url: audioURL)
             if let buffer = engine.pcmBuffer {
-                waveformData.load(from: buffer, sampleRate: engine.sampleRate)
+                waveformData.load(from: buffer)
             }
             // Update project metadata if needed
             if project.totalFrames == 0 {

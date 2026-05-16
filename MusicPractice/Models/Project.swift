@@ -10,8 +10,6 @@ struct Project: Codable, Identifiable, Equatable {
     var createdAt: Date
     var updatedAt: Date
 
-    static let formatVersion = 1
-
     var duration: TimeInterval {
         Double(totalFrames) / sampleRate
     }

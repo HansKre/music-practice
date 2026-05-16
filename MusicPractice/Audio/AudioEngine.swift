@@ -42,8 +42,6 @@ final class AudioEngine: ObservableObject {
     private func setupAudioChain() {
         engine.attach(playerNode)
         engine.attach(timePitch)
-        engine.connect(playerNode, to: timePitch, format: nil)
-        engine.connect(timePitch, to: engine.mainMixerNode, format: nil)
     }
 
     // MARK: - Load
