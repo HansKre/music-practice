@@ -87,17 +87,27 @@ struct WaveformView: View {
     private func createSelectionGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
-                // Don't create new selection if dragging near an existing edge
-                if dragStart == nil {
+                if dragStart == nil && draggingHandle == nil {
                     let startFrame = frameForX(value.startLocation.x, width: width)
-                    if isNearSelectionEdge(frame: startFrame, width: width) {
+                    if let edgeInfo = nearestSelectionEdge(frame: startFrame, width: width) {
+                        draggingHandle = edgeInfo
                         return
                     }
                     dragStart = value.startLocation.x
                 }
-                dragEnd = value.location.x
+
+                if draggingHandle != nil {
+                    let currentFrame = frameForX(value.location.x, width: width)
+                    moveSelectionEdge(handle: draggingHandle!, toFrame: currentFrame)
+                } else {
+                    dragEnd = value.location.x
+                }
             }
             .onEnded { _ in
+                if draggingHandle != nil {
+                    draggingHandle = nil
+                    return
+                }
                 guard let start = dragStart, let end = dragEnd else {
                     dragStart = nil
                     dragEnd = nil
@@ -113,14 +123,32 @@ struct WaveformView: View {
             }
     }
 
-    private func isNearSelectionEdge(frame: Int64, width: CGFloat) -> Bool {
+    private func nearestSelectionEdge(frame: Int64, width: CGFloat) -> HandleDragInfo? {
         let threshold = frameForX(handleHitWidth, width: width)
         for sel in selections {
-            if abs(frame - sel.startFrame) < threshold || abs(frame - sel.endFrame) < threshold {
-                return true
+            if abs(frame - sel.startFrame) < threshold {
+                return HandleDragInfo(selectionId: sel.id, edge: .start)
+            }
+            if abs(frame - sel.endFrame) < threshold {
+                return HandleDragInfo(selectionId: sel.id, edge: .end)
             }
         }
-        return false
+        return nil
+    }
+
+    private func moveSelectionEdge(handle: HandleDragInfo, toFrame frame: Int64) {
+        guard let index = selections.firstIndex(where: { $0.id == handle.selectionId }) else { return }
+        let clamped = max(0, min(frame, Int64(totalFrames)))
+        switch handle.edge {
+        case .start:
+            if clamped < selections[index].endFrame - 100 {
+                selections[index].startFrame = clamped
+            }
+        case .end:
+            if clamped > selections[index].startFrame + 100 {
+                selections[index].endFrame = clamped
+            }
+        }
     }
 
     private func frameForX(_ x: CGFloat, width: CGFloat) -> Int64 {
