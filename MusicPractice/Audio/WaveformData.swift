@@ -72,12 +72,6 @@ final class WaveformData: ObservableObject {
                 }
             }
 
-            // Average across channels
-            if channelCount > 1 {
-                minVal /= Float(channelCount)
-                maxVal /= Float(channelCount)
-            }
-
             bins.append(WaveformBin(minAmplitude: minVal, maxAmplitude: maxVal))
         }
 

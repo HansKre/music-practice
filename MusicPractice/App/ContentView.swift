@@ -14,6 +14,7 @@ struct ContentView: View {
         } detail: {
             if let project = selectedProject {
                 ProjectDetailView(project: project)
+                    .id(project.id)
             } else {
                 Text("Select or create a project")
                     .foregroundStyle(.secondary)

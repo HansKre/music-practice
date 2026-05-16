@@ -5,7 +5,7 @@ final class ProjectStore: ObservableObject {
     @Published var projects: [Project] = []
 
     private let fileManager = FileManager.default
-    private var saveWorkItem: DispatchWorkItem?
+    private var saveWorkItems: [UUID: DispatchWorkItem] = [:]
 
     var rootDirectory: URL {
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -68,11 +68,12 @@ final class ProjectStore: ObservableObject {
     }
 
     func saveProjectDebounced(_ project: Project) {
-        saveWorkItem?.cancel()
+        saveWorkItems[project.id]?.cancel()
         let item = DispatchWorkItem { [weak self] in
+            self?.saveWorkItems.removeValue(forKey: project.id)
             try? self?.saveProject(project)
         }
-        saveWorkItem = item
+        saveWorkItems[project.id] = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
     }
 

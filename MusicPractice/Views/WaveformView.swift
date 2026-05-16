@@ -3,6 +3,23 @@ import SwiftUI
 private let minZoomLevel: CGFloat = 1.0
 private let maxZoomLevel: CGFloat = 50.0
 
+// MARK: - Shared coordinate conversion helpers
+
+private func xForFrame(_ frame: Int64, totalFrames: Int64, width: CGFloat) -> CGFloat {
+    guard totalFrames > 0 else { return 0 }
+    return CGFloat(Double(frame) / Double(totalFrames)) * width
+}
+
+private func frameForX(_ x: CGFloat, totalFrames: Int64, width: CGFloat) -> Int64 {
+    guard width > 0 else { return 0 }
+    let fraction = max(0, min(1, x / width))
+    return Int64(fraction * Double(totalFrames))
+}
+
+private func clampFrame(_ frame: Int64, totalFrames: Int64) -> Int64 {
+    max(0, min(frame, totalFrames))
+}
+
 struct WaveformView: View {
     @ObservedObject var waveformData: WaveformData
     let totalFrames: Int64
@@ -10,9 +27,9 @@ struct WaveformView: View {
     @Binding var selections: [Selection]
     let activeSelectionId: UUID?
 
-    var onCreateSelection: ((_ startFrame: Int64, _ endFrame: Int64) -> Void)?
-    var onDeleteSelection: ((_ selection: Selection) -> Void)?
-    var onSeek: ((_ frame: Int64) -> Void)?
+    let onCreateSelection: (_ startFrame: Int64, _ endFrame: Int64) -> Void
+    let onDeleteSelection: (_ selection: Selection) -> Void
+    let onSeek: (_ frame: Int64) -> Void
 
     @State private var dragStart: CGFloat?
     @State private var dragEnd: CGFloat?
@@ -66,11 +83,12 @@ struct WaveformView: View {
                                 height: height
                             )
                         }
+                        .coordinateSpace(name: "waveform")
                         .frame(width: width, height: height)
                         .contentShape(Rectangle())
                         .onTapGesture { location in
-                            let frame = frameForX(location.x, width: width)
-                            onSeek?(frame)
+                            let frame = frameForX(location.x, totalFrames: totalFrames, width: width)
+                            onSeek(frame)
                         }
                         .simultaneousGesture(createSelectionGesture(width: width))
                     }
@@ -94,7 +112,7 @@ struct WaveformView: View {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
                 if dragStart == nil && !suppressingDrag {
-                    let startFrame = frameForX(value.startLocation.x, width: width)
+                    let startFrame = frameForX(value.startLocation.x, totalFrames: totalFrames, width: width)
                     if isNearSelectionEdge(frame: startFrame, width: width) {
                         suppressingDrag = true
                         return
@@ -116,10 +134,10 @@ struct WaveformView: View {
                     dragEnd = nil
                     return
                 }
-                let startFrame = frameForX(min(start, end), width: width)
-                let endFrame = frameForX(max(start, end), width: width)
+                let startFrame = frameForX(min(start, end), totalFrames: totalFrames, width: width)
+                let endFrame = frameForX(max(start, end), totalFrames: totalFrames, width: width)
                 if endFrame - startFrame > 100 {
-                    onCreateSelection?(startFrame, endFrame)
+                    onCreateSelection(startFrame, endFrame)
                 }
                 dragStart = nil
                 dragEnd = nil
@@ -127,16 +145,10 @@ struct WaveformView: View {
     }
 
     private func isNearSelectionEdge(frame: Int64, width: CGFloat) -> Bool {
-        let threshold = frameForX(handleHitWidth, width: width)
+        let threshold = frameForX(handleHitWidth, totalFrames: totalFrames, width: width)
         return selections.contains { sel in
             abs(frame - sel.startFrame) < threshold || abs(frame - sel.endFrame) < threshold
         }
-    }
-
-    private func frameForX(_ x: CGFloat, width: CGFloat) -> Int64 {
-        guard width > 0 else { return 0 }
-        let fraction = max(0, min(1, x / width))
-        return Int64(fraction * Double(totalFrames))
     }
 }
 
@@ -200,8 +212,8 @@ struct SelectionRegionsWithHandles: View {
     var body: some View {
         ForEach($selections) { $selection in
             let isActive = selection.id == activeSelectionId
-            let startX = xForFrame(selection.startFrame)
-            let endX = xForFrame(selection.endFrame)
+            let startX = xForFrame(selection.startFrame, totalFrames: totalFrames, width: width)
+            let endX = xForFrame(selection.endFrame, totalFrames: totalFrames, width: width)
             let regionWidth = max(1, endX - startX)
 
             // Selection fill region
@@ -224,7 +236,7 @@ struct SelectionRegionsWithHandles: View {
                 height: height,
                 currentFrame: selection.startFrame,
                 onDrag: { baseFrame, delta in
-                    let newFrame = clampFrame(baseFrame + framesDelta(delta))
+                    let newFrame = clampFrame(baseFrame + framesDelta(delta), totalFrames: totalFrames)
                     if newFrame < selection.endFrame - 100 {
                         selection.startFrame = newFrame
                     }
@@ -238,7 +250,7 @@ struct SelectionRegionsWithHandles: View {
                 height: height,
                 currentFrame: selection.endFrame,
                 onDrag: { baseFrame, delta in
-                    let newFrame = clampFrame(baseFrame + framesDelta(delta))
+                    let newFrame = clampFrame(baseFrame + framesDelta(delta), totalFrames: totalFrames)
                     if newFrame > selection.startFrame + 100 {
                         selection.endFrame = newFrame
                     }
@@ -248,18 +260,9 @@ struct SelectionRegionsWithHandles: View {
         }
     }
 
-    private func xForFrame(_ frame: Int64) -> CGFloat {
-        guard totalFrames > 0 else { return 0 }
-        return CGFloat(Double(frame) / Double(totalFrames)) * width
-    }
-
     private func framesDelta(_ pixelDelta: CGFloat) -> Int64 {
         guard width > 0 else { return 0 }
         return Int64(Double(pixelDelta) / Double(width) * Double(totalFrames))
-    }
-
-    private func clampFrame(_ frame: Int64) -> Int64 {
-        max(0, min(frame, totalFrames))
     }
 }
 
@@ -279,7 +282,7 @@ struct EdgeHandle: View {
             .contentShape(Rectangle())
             .cursor(.resizeLeftRight)
             .gesture(
-                DragGesture()
+                DragGesture(coordinateSpace: .named("waveform"))
                     .updating($dragBaseFrame) { _, state, _ in
                         if state == nil { state = currentFrame }
                     }
@@ -333,16 +336,11 @@ struct PlayheadLine: View {
     let height: CGFloat
 
     var body: some View {
-        let x = xForFrame(currentFrame)
+        let x = xForFrame(currentFrame, totalFrames: totalFrames, width: width)
         Rectangle()
             .fill(Color.red)
             .frame(width: 2, height: height)
             .offset(x: x)
-    }
-
-    private func xForFrame(_ frame: Int64) -> CGFloat {
-        guard totalFrames > 0 else { return 0 }
-        return CGFloat(Double(frame) / Double(totalFrames)) * width
     }
 }
 
@@ -351,19 +349,20 @@ struct SelectionHandlesBar: View {
     let totalFrames: Int64
     let activeSelectionId: UUID?
     let contentWidth: CGFloat
-    var onDeleteSelection: ((_ selection: Selection) -> Void)?
+    let onDeleteSelection: (_ selection: Selection) -> Void
 
     @State private var hoveredSelectionId: UUID?
 
     var body: some View {
-        Canvas { _, _ in }
+        Color.clear
             .frame(width: contentWidth)
+            .coordinateSpace(name: "handlesBar")
             .overlay {
                 ForEach($selections) { $selection in
                     let isActive = selection.id == activeSelectionId
                     let isHovered = selection.id == hoveredSelectionId
-                    let startX = xForFrame(selection.startFrame)
-                    let endX = xForFrame(selection.endFrame)
+                    let startX = xForFrame(selection.startFrame, totalFrames: totalFrames, width: contentWidth)
+                    let endX = xForFrame(selection.endFrame, totalFrames: totalFrames, width: contentWidth)
 
                     // Connection line
                     Rectangle()
@@ -372,11 +371,11 @@ struct SelectionHandlesBar: View {
                         .position(x: (startX + endX) / 2, y: 10)
                         .allowsHitTesting(false)
 
-                    // Hover detection region
+                    // Hover detection region (extends past endX to cover the trash button)
                     Rectangle()
                         .fill(Color.clear)
-                        .frame(width: max(20, endX - startX + 20), height: 24)
-                        .position(x: (startX + endX) / 2, y: 12)
+                        .frame(width: max(20, endX - startX + 40), height: 24)
+                        .position(x: (startX + endX + 20) / 2, y: 12)
                         .contentShape(Rectangle())
                         .onHover { hovering in
                             hoveredSelectionId = hovering ? selection.id : nil
@@ -387,8 +386,8 @@ struct SelectionHandlesBar: View {
                         color: isActive ? .blue : .orange,
                         currentFrame: selection.startFrame,
                         onDrag: { baseFrame, delta in
-                            let baseX = xForFrame(baseFrame)
-                            let newFrame = frameForX(baseX + delta)
+                            let baseX = xForFrame(baseFrame, totalFrames: totalFrames, width: contentWidth)
+                            let newFrame = frameForX(baseX + delta, totalFrames: totalFrames, width: contentWidth)
                             let clamped = max(0, min(newFrame, selection.endFrame - 100))
                             selection.startFrame = clamped
                         }
@@ -400,8 +399,8 @@ struct SelectionHandlesBar: View {
                         color: isActive ? .blue : .orange,
                         currentFrame: selection.endFrame,
                         onDrag: { baseFrame, delta in
-                            let baseX = xForFrame(baseFrame)
-                            let newFrame = frameForX(baseX + delta)
+                            let baseX = xForFrame(baseFrame, totalFrames: totalFrames, width: contentWidth)
+                            let newFrame = frameForX(baseX + delta, totalFrames: totalFrames, width: contentWidth)
                             let clamped = min(totalFrames, max(newFrame, selection.startFrame + 100))
                             selection.endFrame = clamped
                         }
@@ -412,7 +411,7 @@ struct SelectionHandlesBar: View {
                     if isHovered {
                         let trashX = min(endX + 18, contentWidth - 10)
                         Button {
-                            onDeleteSelection?(selection)
+                            onDeleteSelection(selection)
                         } label: {
                             Image(systemName: "trash.fill")
                                 .font(.system(size: 11))
@@ -425,17 +424,6 @@ struct SelectionHandlesBar: View {
                 }
             }
             .animation(.easeInOut(duration: 0.15), value: hoveredSelectionId)
-    }
-
-    private func xForFrame(_ frame: Int64) -> CGFloat {
-        guard totalFrames > 0 else { return 0 }
-        return CGFloat(Double(frame) / Double(totalFrames)) * contentWidth
-    }
-
-    private func frameForX(_ x: CGFloat) -> Int64 {
-        guard contentWidth > 0 else { return 0 }
-        let fraction = max(0, min(1, x / contentWidth))
-        return Int64(fraction * Double(totalFrames))
     }
 }
 
@@ -452,7 +440,7 @@ struct DraggableHandle: View {
             .frame(width: 14, height: 14)
             .cursor(.resizeLeftRight)
             .gesture(
-                DragGesture()
+                DragGesture(coordinateSpace: .named("handlesBar"))
                     .updating($dragBaseFrame) { _, state, _ in
                         if state == nil { state = currentFrame }
                     }
@@ -646,8 +634,8 @@ final class ScrollZoomNSView: NSView {
                 return nil
             }
 
-            // Horizontal scroll without Cmd → block
-            return nil
+            // Horizontal-dominant scroll → pass through to ScrollView
+            return event
         }
     }
 
