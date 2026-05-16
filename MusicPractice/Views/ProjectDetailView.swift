@@ -26,6 +26,7 @@ struct ProjectDetailView: View {
                 totalFrames: project.totalFrames,
                 activeSelectionId: activeSelectionId,
                 onCreateSelection: createSelection,
+                onDeleteSelection: deleteSelection,
                 onSeek: { engine.seek(toFrame: $0) }
             )
 
@@ -108,6 +109,7 @@ struct WaveformSection: View {
     let totalFrames: Int64
     let activeSelectionId: UUID?
     let onCreateSelection: (Int64, Int64) -> Void
+    let onDeleteSelection: (Selection) -> Void
     let onSeek: (Int64) -> Void
 
     var body: some View {
@@ -121,12 +123,13 @@ struct WaveformSection: View {
                     .frame(height: 224)
             } else {
                 WaveformView(
-                    bins: waveformData.bins,
+                    waveformData: waveformData,
                     totalFrames: totalFrames,
                     currentFrame: engine.currentFrame,
                     selections: $selections,
                     activeSelectionId: activeSelectionId,
                     onCreateSelection: onCreateSelection,
+                    onDeleteSelection: onDeleteSelection,
                     onSeek: onSeek
                 )
             }

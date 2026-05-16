@@ -1,13 +1,14 @@
 import SwiftUI
 
 struct WaveformView: View {
-    let bins: [WaveformBin]
+    @ObservedObject var waveformData: WaveformData
     let totalFrames: Int64
     let currentFrame: Int64
     @Binding var selections: [Selection]
     let activeSelectionId: UUID?
 
     var onCreateSelection: ((_ startFrame: Int64, _ endFrame: Int64) -> Void)?
+    var onDeleteSelection: ((_ selection: Selection) -> Void)?
     var onSeek: ((_ frame: Int64) -> Void)?
 
     @State private var dragStart: CGFloat?
@@ -23,8 +24,10 @@ struct WaveformView: View {
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { geometry in
-                let width = geometry.size.width * zoomLevel
+                let baseWidth = geometry.size.width
+                let width = baseWidth * zoomLevel
                 let height = geometry.size.height - handleHeight
+                let activeBins = waveformData.binsForZoom(zoomLevel, baseWidth: baseWidth)
 
                 ScrollView(.horizontal, showsIndicators: true) {
                     VStack(spacing: 0) {
@@ -32,12 +35,13 @@ struct WaveformView: View {
                             selections: $selections,
                             totalFrames: totalFrames,
                             activeSelectionId: activeSelectionId,
-                            contentWidth: width
+                            contentWidth: width,
+                            onDeleteSelection: onDeleteSelection
                         )
                         .frame(height: handleHeight)
 
                         ZStack(alignment: .leading) {
-                            WaveformCanvas(bins: bins, width: width, height: height)
+                            WaveformCanvas(bins: activeBins, width: width, height: height)
 
                             SelectionRegionsWithHandles(
                                 selections: $selections,
@@ -172,7 +176,13 @@ struct WaveformCanvas: View {
             let midY = size.height / 2
             let binWidth = size.width / CGFloat(bins.count)
 
-            for (index, bin) in bins.enumerated() {
+            // Determine visible bin range from the clip rect
+            let clip = context.clipBoundingRect
+            let startBin = max(0, Int(floor(clip.minX / binWidth)) - 1)
+            let endBin = min(bins.count, Int(ceil(clip.maxX / binWidth)) + 1)
+
+            for index in startBin..<endBin {
+                let bin = bins[index]
                 let x = CGFloat(index) * binWidth
                 let topY = midY - midY * CGFloat(bin.maxAmplitude)
                 let bottomY = midY - midY * CGFloat(bin.minAmplitude)
@@ -190,7 +200,6 @@ struct WaveformCanvas: View {
                 )
             }
 
-            // Center line
             let centerLine = Path { path in
                 path.move(to: CGPoint(x: 0, y: midY))
                 path.addLine(to: CGPoint(x: size.width, y: midY))
@@ -366,6 +375,9 @@ struct SelectionHandlesBar: View {
     let totalFrames: Int64
     let activeSelectionId: UUID?
     let contentWidth: CGFloat
+    var onDeleteSelection: ((_ selection: Selection) -> Void)?
+
+    @State private var hoveredSelectionId: UUID?
 
     var body: some View {
         Canvas { _, _ in }
@@ -373,6 +385,7 @@ struct SelectionHandlesBar: View {
             .overlay {
                 ForEach($selections) { $selection in
                     let isActive = selection.id == activeSelectionId
+                    let isHovered = selection.id == hoveredSelectionId
                     let startX = xForFrame(selection.startFrame)
                     let endX = xForFrame(selection.endFrame)
 
@@ -382,6 +395,16 @@ struct SelectionHandlesBar: View {
                         .frame(width: max(0, endX - startX), height: 2)
                         .position(x: (startX + endX) / 2, y: 10)
                         .allowsHitTesting(false)
+
+                    // Hover detection region
+                    Rectangle()
+                        .fill(Color.clear)
+                        .frame(width: max(20, endX - startX + 20), height: 24)
+                        .position(x: (startX + endX) / 2, y: 12)
+                        .contentShape(Rectangle())
+                        .onHover { hovering in
+                            hoveredSelectionId = hovering ? selection.id : nil
+                        }
 
                     // Start handle (draggable triangle)
                     DraggableHandle(color: isActive ? .blue : .orange)
@@ -406,8 +429,24 @@ struct SelectionHandlesBar: View {
                                     selection.endFrame = clamped
                                 }
                         )
+
+                    // Trash icon on hover
+                    if isHovered {
+                        let trashX = min(endX + 18, contentWidth - 10)
+                        Button {
+                            onDeleteSelection?(selection)
+                        } label: {
+                            Image(systemName: "trash.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.red.opacity(0.8))
+                        }
+                        .buttonStyle(.plain)
+                        .position(x: trashX, y: 10)
+                        .transition(.opacity)
+                    }
                 }
             }
+            .animation(.easeInOut(duration: 0.15), value: hoveredSelectionId)
     }
 
     private func xForFrame(_ frame: Int64) -> CGFloat {

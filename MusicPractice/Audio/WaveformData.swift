@@ -13,6 +13,10 @@ final class WaveformData: ObservableObject {
     private(set) var sampleRate: Double = 44100
     private(set) var totalFrames: Int64 = 0
 
+    private static let pyramidLevels = [2000, 4000, 8000, 16000, 32000]
+    private var pyramid: [Int: [WaveformBin]] = [:]
+    private var storedBuffer: AVAudioPCMBuffer?
+
     func load(from url: URL, binsCount: Int = 2000) {
         isLoading = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -26,20 +30,32 @@ final class WaveformData: ObservableObject {
         }
     }
 
-    // Load from PCM buffer already in memory (avoids re-reading file)
     func load(from buffer: AVAudioPCMBuffer, sampleRate: Double, binsCount: Int = 2000) {
         isLoading = true
         let totalFrames = Int64(buffer.frameLength)
         self.sampleRate = sampleRate
         self.totalFrames = totalFrames
+        self.storedBuffer = buffer
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let bins = Self.extractBinsFromBuffer(buffer, count: binsCount)
+            var pyramidResult: [Int: [WaveformBin]] = [:]
+            for level in Self.pyramidLevels {
+                pyramidResult[level] = Self.extractBinsFromBuffer(buffer, count: level)
+            }
+            let baseBins = pyramidResult[binsCount] ?? Self.extractBinsFromBuffer(buffer, count: binsCount)
             DispatchQueue.main.async {
-                self?.bins = bins
+                self?.pyramid = pyramidResult
+                self?.bins = baseBins
                 self?.isLoading = false
             }
         }
+    }
+
+    func binsForZoom(_ zoomLevel: CGFloat, baseWidth: CGFloat) -> [WaveformBin] {
+        let targetBins = Int(baseWidth * zoomLevel)
+        let level = Self.pyramidLevels.first(where: { $0 >= targetBins })
+            ?? Self.pyramidLevels.last!
+        return pyramid[level] ?? bins
     }
 
     // MARK: - Extraction
