@@ -184,6 +184,19 @@ final class AudioEngine: ObservableObject {
         setLoop(startFrame: nil, endFrame: nil)
     }
 
+    /// Update loop boundaries without restarting playback.
+    /// If the playhead is past the new end, seeks to the new start.
+    func updateLoopBounds(startFrame: Int64, endFrame: Int64) {
+        guard endFrame > startFrame else { return }
+        loopStartFrame = startFrame
+        loopEndFrame = endFrame
+        isLooping = true
+
+        if isPlaying, currentFrame >= endFrame {
+            seek(toFrame: startFrame)
+        }
+    }
+
     // MARK: - Private
 
     private func scheduleAndPlay(from startFrame: Int64, frameCount: AVAudioFrameCount, isLoopRestart: Bool = false) {

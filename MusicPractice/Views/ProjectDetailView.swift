@@ -51,8 +51,12 @@ struct ProjectDetailView: View {
         }
         .navigationTitle(project.name)
         .onAppear(perform: loadAudio)
-        .onChange(of: project.selections) { _, _ in
+        .onChange(of: project.selections) { _, newSelections in
             store.saveProjectDebounced(project)
+            if let activeId = activeSelectionId,
+               let sel = newSelections.first(where: { $0.id == activeId }) {
+                engine.updateLoopBounds(startFrame: sel.startFrame, endFrame: sel.endFrame)
+            }
         }
     }
 
