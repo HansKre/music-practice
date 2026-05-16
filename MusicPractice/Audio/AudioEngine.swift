@@ -20,12 +20,14 @@ final class AudioEngine: ObservableObject {
     private var isLooping = false
     private var isPaused = false
 
-    // Tracks scheduled segment generation to ignore stale completion handlers
-    private var scheduleGeneration: Int = 0
+    // Incremented on stop/setLoop to invalidate queued completion handlers
+    private var playbackSession: Int = 0
 
     // Position tracking: segmentBaseFrame + playerTime.sampleTime
     // playerNode.stop() resets sampleTime to 0
     private var segmentBaseFrame: Int64 = 0
+    // Length of the first scheduled segment (may differ from full loop length)
+    private var firstSegmentFrameCount: Int64 = 0
     private var positionTimer: Timer?
 
     init() {
@@ -117,6 +119,7 @@ final class AudioEngine: ObservableObject {
     }
 
     func stop() {
+        playbackSession += 1
         playerNode.stop()
         isPaused = false
         isPlaying = false
@@ -199,7 +202,7 @@ final class AudioEngine: ObservableObject {
 
     // MARK: - Private
 
-    private func scheduleAndPlay(from startFrame: Int64, frameCount: AVAudioFrameCount, isLoopRestart: Bool = false) {
+    private func scheduleAndPlay(from startFrame: Int64, frameCount: AVAudioFrameCount) {
         guard let audioFile = audioFile else { return }
 
         let clampedStart = clampFrame(startFrame)
@@ -207,24 +210,55 @@ final class AudioEngine: ObservableObject {
         let actualCount = min(frameCount, availableFrames)
         guard actualCount > 0 else { return }
 
-        scheduleGeneration += 1
-        let capturedGeneration = scheduleGeneration
-
-        playerNode.scheduleSegment(
-            audioFile,
-            startingFrame: AVAudioFramePosition(clampedStart),
-            frameCount: actualCount,
-            at: nil,
-            completionCallbackType: .dataPlayedBack
-        ) { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.onSegmentComplete(generation: capturedGeneration)
-            }
-        }
+        playbackSession += 1
+        let session = playbackSession
 
         segmentBaseFrame = clampedStart
-        if !isLoopRestart {
-            currentFrame = clampedStart
+        firstSegmentFrameCount = Int64(actualCount)
+        currentFrame = clampedStart
+
+        if isLooping, let loopStart = loopStartFrame, let loopEnd = loopEndFrame {
+            // Schedule the first segment (may be partial if starting mid-loop)
+            playerNode.scheduleSegment(
+                audioFile,
+                startingFrame: AVAudioFramePosition(clampedStart),
+                frameCount: actualCount,
+                at: nil,
+                completionCallbackType: .dataConsumed
+            ) { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.onLoopSegmentConsumed(session: session)
+                }
+            }
+
+            // Pre-schedule one full loop iteration ahead for gapless playback
+            let loopLength = AVAudioFrameCount(loopEnd - loopStart)
+            if loopLength > 0 {
+                playerNode.scheduleSegment(
+                    audioFile,
+                    startingFrame: AVAudioFramePosition(loopStart),
+                    frameCount: loopLength,
+                    at: nil,
+                    completionCallbackType: .dataConsumed
+                ) { [weak self] _ in
+                    DispatchQueue.main.async {
+                        self?.onLoopSegmentConsumed(session: session)
+                    }
+                }
+            }
+        } else {
+            // Non-looping: use .dataPlayedBack for accurate end detection
+            playerNode.scheduleSegment(
+                audioFile,
+                startingFrame: AVAudioFramePosition(clampedStart),
+                frameCount: actualCount,
+                at: nil,
+                completionCallbackType: .dataPlayedBack
+            ) { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.onPlaybackFinished(session: session)
+                }
+            }
         }
 
         playerNode.play()
@@ -233,25 +267,36 @@ final class AudioEngine: ObservableObject {
         startPositionTimer()
     }
 
-    private func onSegmentComplete(generation: Int) {
-        // Ignore stale completion handlers from previous segments
-        guard generation == scheduleGeneration else { return }
+    /// Handles loop segment consumption: schedules the next iteration to keep one always queued ahead.
+    /// Guards on session + isLooping (not isPlaying) so pre-queued segments survive pause/resume.
+    private func onLoopSegmentConsumed(session: Int) {
+        guard session == playbackSession, isLooping,
+              let loopStart = loopStartFrame, let loopEnd = loopEndFrame,
+              let audioFile = audioFile else { return }
 
-        guard isPlaying, isLooping,
-              let start = loopStartFrame, let end = loopEndFrame else {
-            isPlaying = false
-            isPaused = false
-            stopPositionTimer()
-            return
+        let loopLength = AVAudioFrameCount(loopEnd - loopStart)
+        guard loopLength > 0 else { return }
+
+        playerNode.scheduleSegment(
+            audioFile,
+            startingFrame: AVAudioFramePosition(loopStart),
+            frameCount: loopLength,
+            at: nil,
+            completionCallbackType: .dataConsumed
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.onLoopSegmentConsumed(session: session)
+            }
         }
+    }
 
-        let frameCount = AVAudioFrameCount(end - start)
-        guard frameCount > 0 else { return }
-
-        // With .dataPlayedBack, the timer has already advanced currentFrame to `end`
-        // naturally via min(computed, end). Just restart the loop.
-        playerNode.stop()
-        scheduleAndPlay(from: start, frameCount: frameCount, isLoopRestart: true)
+    /// Handles non-looping playback end.
+    private func onPlaybackFinished(session: Int) {
+        guard session == playbackSession else { return }
+        currentFrame = loopEndFrame ?? totalFrames
+        isPlaying = false
+        isPaused = false
+        stopPositionTimer()
     }
 
     private func clampFrame(_ frame: Int64) -> Int64 {
@@ -266,8 +311,7 @@ final class AudioEngine: ObservableObject {
             return
         }
         let sampleTime = max(0, Int64(playerTime.sampleTime))
-        let computed = segmentBaseFrame + sampleTime
-        currentFrame = clampFrame(computed)
+        currentFrame = computeCurrentFrame(sampleTime: sampleTime)
     }
 
     // MARK: - Position timer
@@ -297,12 +341,25 @@ final class AudioEngine: ObservableObject {
         }
 
         let sampleTime = max(0, Int64(playerTime.sampleTime))
-        let computed = segmentBaseFrame + sampleTime
+        currentFrame = computeCurrentFrame(sampleTime: sampleTime)
+    }
 
-        if isLooping, let end = loopEndFrame {
-            currentFrame = min(computed, end)
+    /// Computes the current frame position from accumulated sampleTime.
+    /// For looping playback, uses modular arithmetic to wrap within loop bounds.
+    private func computeCurrentFrame(sampleTime: Int64) -> Int64 {
+        if isLooping, let loopStart = loopStartFrame, let loopEnd = loopEndFrame {
+            if sampleTime < firstSegmentFrameCount {
+                // Still in the first (potentially partial) segment
+                return clampFrame(segmentBaseFrame + sampleTime)
+            } else {
+                // In a subsequent full-loop iteration
+                let loopLength = loopEnd - loopStart
+                guard loopLength > 0 else { return loopStart }
+                let elapsed = sampleTime - firstSegmentFrameCount
+                return loopStart + (elapsed % loopLength)
+            }
         } else {
-            currentFrame = clampFrame(computed)
+            return clampFrame(segmentBaseFrame + sampleTime)
         }
     }
 }
