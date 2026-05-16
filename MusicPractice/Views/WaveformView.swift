@@ -487,10 +487,10 @@ final class ScrollZoomNSView: NSView {
         super.viewDidMoveToWindow()
         if window != nil {
             installMonitor()
-            resolveParentScrollView()
         } else {
             removeMonitor()
             removeFrameObserver()
+            parentScrollView = nil
         }
     }
 
@@ -511,16 +511,15 @@ final class ScrollZoomNSView: NSView {
 
     // MARK: - Parent scroll view discovery + observation
 
-    private func resolveParentScrollView() {
-        var current: NSView? = superview
-        while let view = current {
-            if let sv = view as? NSScrollView {
-                parentScrollView = sv
-                observeDocumentFrame(sv)
-                return
-            }
-            current = view.superview
-        }
+    private func resolveParentScrollView(from event: NSEvent) {
+        guard let window = self.window,
+              let contentView = window.contentView else { return }
+        // Hit-test at the event location; our hitTest returns nil so it
+        // falls through to the scroll content underneath
+        let hitView = contentView.hitTest(event.locationInWindow)
+        guard let sv = hitView?.enclosingScrollView else { return }
+        parentScrollView = sv
+        observeDocumentFrame(sv)
     }
 
     private func observeDocumentFrame(_ scrollView: NSScrollView) {
@@ -551,7 +550,7 @@ final class ScrollZoomNSView: NSView {
         let newContentWidth = docView.frame.width
 
         // Only apply when content width actually changed from the pre-zoom width
-        guard abs(newContentWidth - anchor.oldContentWidth) > 1 else { return }
+        guard newContentWidth != anchor.oldContentWidth else { return }
         pendingAnchor = nil
 
         let anchorFraction = anchor.oldContentWidth > 0 ? anchor.mouseXInContent / anchor.oldContentWidth : 0
@@ -595,7 +594,7 @@ final class ScrollZoomNSView: NSView {
             let deltaY = event.scrollingDeltaY
             let deltaX = event.scrollingDeltaX
             if abs(deltaY) > abs(deltaX) * 1.5 && abs(deltaY) > 0.5 {
-                self.handleZoom(delta: deltaY * 0.01, location: locationInView)
+                self.handleZoom(delta: deltaY * 0.01, location: locationInView, event: event)
                 return nil
             }
 
@@ -604,7 +603,12 @@ final class ScrollZoomNSView: NSView {
         }
     }
 
-    private func handleZoom(delta: CGFloat, location: CGPoint) {
+    private func handleZoom(delta: CGFloat, location: CGPoint, event: NSEvent) {
+        // Lazily resolve the scroll view on first zoom event
+        if parentScrollView == nil {
+            resolveParentScrollView(from: event)
+        }
+
         // Store anchor info from current NSScrollView state before SwiftUI updates
         if let sv = parentScrollView, let docView = sv.documentView {
             let oldOffset = sv.contentView.bounds.origin.x
