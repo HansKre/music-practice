@@ -135,6 +135,11 @@ final class AudioEngine: ObservableObject {
         }
     }
 
+    func restart() {
+        stop()
+        play()
+    }
+
     func seek(toFrame frame: Int64) {
         let wasPlaying = isPlaying
         playerNode.stop()

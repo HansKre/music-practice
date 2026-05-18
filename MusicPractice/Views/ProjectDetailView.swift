@@ -8,6 +8,7 @@ struct ProjectDetailView: View {
     @State private var project: Project
     @State private var activeSelectionId: UUID?
     @State private var errorMessage: String?
+    @State private var isRenamingSelection = false
 
     init(project: Project) {
         _project = State(initialValue: project)
@@ -43,6 +44,7 @@ struct ProjectDetailView: View {
             SelectionListView(
                 selections: $project.selections,
                 activeSelectionId: $activeSelectionId,
+                isRenaming: $isRenamingSelection,
                 sampleRate: project.sampleRate,
                 onActivate: activateSelection,
                 onDelete: deleteSelection
@@ -50,6 +52,11 @@ struct ProjectDetailView: View {
             .frame(minHeight: 150)
         }
         .navigationTitle(project.name)
+        .onKeyPress("r") {
+            guard !isRenamingSelection else { return .ignored }
+            engine.restart()
+            return .handled
+        }
         .onAppear(perform: loadAudio)
         .onChange(of: project.selections) { _, newSelections in
             store.saveProjectDebounced(project)
